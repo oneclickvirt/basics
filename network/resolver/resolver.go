@@ -59,9 +59,11 @@ type Config struct {
 	BootstrapHosts   map[string][]string
 	ProbeHost        string
 	SystemProbeHosts []string
-	ProbeTimeout     time.Duration
-	QueryTimeout     time.Duration
-	SystemResolver   *net.Resolver
+	// RequireIPv6 checks for AAAA answers in automatic mode on IPv6-only hosts.
+	RequireIPv6    bool
+	ProbeTimeout   time.Duration
+	QueryTimeout   time.Duration
+	SystemResolver *net.Resolver
 }
 
 // Status describes the startup decision without exposing query contents.
@@ -372,12 +374,16 @@ func (resolver *Resolver) start() error {
 	if resolver.udpConn != nil && resolver.tcpLn != nil {
 		return nil
 	}
-	udpConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	loopback, udpNetwork, tcpNetwork := "127.0.0.1", "udp4", "tcp4"
+	if resolver.config.RequireIPv6 {
+		loopback, udpNetwork, tcpNetwork = "::1", "udp6", "tcp6"
+	}
+	udpConn, err := net.ListenPacket(udpNetwork, net.JoinHostPort(loopback, "0"))
 	if err != nil {
 		return err
 	}
 	port := udpConn.LocalAddr().(*net.UDPAddr).Port
-	tcpLn, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", port)))
+	tcpLn, err := net.Listen(tcpNetwork, net.JoinHostPort(loopback, fmt.Sprintf("%d", port)))
 	if err != nil {
 		_ = udpConn.Close()
 		return err
@@ -410,9 +416,9 @@ func (resolver *Resolver) dial(ctx context.Context, network, _ string) (net.Conn
 	// its own background HTTP work while swapping the global pointer.
 	dialer := net.Dialer{Resolver: resolver.system}
 	if strings.HasPrefix(strings.ToLower(network), "tcp") {
-		return dialer.DialContext(ctx, "tcp4", tcpAddr)
+		return dialer.DialContext(ctx, "tcp", tcpAddr)
 	}
-	return dialer.DialContext(ctx, "udp4", udpAddr)
+	return dialer.DialContext(ctx, "udp", udpAddr)
 }
 
 func (resolver *Resolver) handleDNS(writer dns.ResponseWriter, request *dns.Msg) {

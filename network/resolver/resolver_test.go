@@ -492,6 +492,34 @@ func readRequestBody(t *testing.T, request *http.Request) []byte {
 }
 
 func healthySystemResolver(t *testing.T) *net.Resolver {
+	return testSystemResolver(t, true)
+}
+
+func TestAutoIPv6ProbeRequiresAnAAAAAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		requireIPv6 bool
+		servesIPv6  bool
+		want        systemProbeResult
+	}{
+		{"dual stack keeps the resolver", false, false, systemProbeAvailable},
+		{"IPv6 only with AAAA keeps the resolver", true, true, systemProbeAvailable},
+		{"IPv6 only with A records uses fallback", true, false, systemProbeUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver, err := New(Config{Mode: ModeAuto, RequireIPv6: tc.requireIPv6, SystemResolver: testSystemResolver(t, tc.servesIPv6)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(resolver.Close)
+			if got := resolver.probeSystem(context.Background()); got != tc.want {
+				t.Fatalf("system probe = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func testSystemResolver(t *testing.T, servesIPv6 bool) *net.Resolver {
 	t.Helper()
 	packetConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
@@ -502,6 +530,7 @@ func healthySystemResolver(t *testing.T) *net.Resolver {
 		Handler: dns.HandlerFunc(func(writer dns.ResponseWriter, request *dns.Msg) {
 			response := new(dns.Msg)
 			response.SetReply(request)
+			response.RecursionAvailable = true
 			for _, question := range request.Question {
 				switch question.Qtype {
 				case dns.TypeA:
@@ -510,6 +539,9 @@ func healthySystemResolver(t *testing.T) *net.Resolver {
 						A:   net.ParseIP("192.0.2.53"),
 					})
 				case dns.TypeAAAA:
+					if !servesIPv6 {
+						continue
+					}
 					response.Answer = append(response.Answer, &dns.AAAA{
 						Hdr:  dns.RR_Header{Name: question.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 60},
 						AAAA: net.ParseIP("2001:db8::53"),

@@ -41,13 +41,18 @@ func (resolver *Resolver) probeSystem(ctx context.Context) systemProbeResult {
 		err       error
 	}
 	hosts := resolver.systemProbeHosts()
+	requireIPv6 := resolver.config.Mode == ModeAuto && resolver.config.RequireIPv6
+	network := "ip"
+	if requireIPv6 {
+		network = "ip6"
+	}
 	results := make(chan result, len(hosts))
 	var wg sync.WaitGroup
 	for _, host := range hosts {
 		wg.Add(1)
 		go func(host string) {
 			defer wg.Done()
-			addresses, err := resolver.system.LookupIP(probeCtx, "ip", host)
+			addresses, err := resolver.system.LookupIP(probeCtx, network, host)
 			results <- result{addresses: addresses, err: err}
 		}(host)
 	}
@@ -63,11 +68,15 @@ func (resolver *Resolver) probeSystem(ctx context.Context) systemProbeResult {
 			return systemProbeAvailable
 		}
 		if isDNSResponse(outcome.err) {
+			if requireIPv6 {
+				hardFailures++
+				continue
+			}
 			// NXDOMAIN or a missing RR still proves that the configured resolver
 			// responded. Auto mode must not silently change a filtered policy.
 			return systemProbeAvailable
 		}
-		if isConfirmedLocalDNSFailure(outcome.err) {
+		if (requireIPv6 && outcome.err == nil) || isConfirmedLocalDNSFailure(outcome.err) {
 			hardFailures++
 		} else {
 			inconclusiveFailures++

@@ -1,6 +1,6 @@
 package model
 
-const BasicsVersion = "v0.0.41"
+const BasicsVersion = "v0.0.42"
 
 var EnableLoger bool
 
